@@ -35,42 +35,38 @@ fi
 
 # --- 1. skills ------------------------------------------------------
 mkdir -p "$SKILLS_DIR"
-for skill in foundry-queue foundry-work foundry-watch foundry-refresh foundry-agents; do
+for skill in foundry-start foundry-queue foundry-work foundry-watch foundry-refresh foundry-agents; do
   cp -R "$REPO_DIR/skills/$skill" "$SKILLS_DIR/"
 done
 echo "  ✓ copied skills → $SKILLS_DIR"
-echo "    (/foundry-queue, /foundry-work, /foundry-watch, /foundry-refresh, /foundry-agents)"
+echo "    (/foundry-start, /foundry-queue, /foundry-work, /foundry-watch, /foundry-refresh, /foundry-agents)"
 
-# --- 1b. registry broker client -------------------------------------
-# The foundry-agents skill shells out to this to talk to the local Foundry
-# Agent Registry daemon (#194). Installed under $HERMES_HOME/scripts so
-# the skill can find it regardless of where this repo lives.
+# --- 1b. credential helper -------------------------------------------
+# Skills and cron jobs run `foundry-registry.js resolve` to get this
+# session's credential for REST calls. Installed under $HERMES_HOME/scripts
+# so they can find it wherever this repo lives; its resolve/release share
+# the MCP server's lease code, installed beside it as foundry-lease.js (#701).
 mkdir -p "$HERMES_HOME/scripts"
 cp "$REPO_DIR/scripts/foundry-registry.js" "$HERMES_HOME/scripts/"
-echo "  ✓ copied registry broker client → $HERMES_HOME/scripts/foundry-registry.js"
+cp "$REPO_DIR/mcp/lease.js" "$HERMES_HOME/scripts/foundry-lease.js"
+echo "  ✓ copied credential helper → $HERMES_HOME/scripts/foundry-registry.js"
 
 # --- 2. MCP server in config.yaml -----------------------------------
 mkdir -p "$HERMES_HOME"
 touch "$CONFIG"
 
-# Credentials. Unlike Claude Code / Codex, Hermes does NOT hand a stdio
-# MCP subprocess your shell environment — it passes only a safe baseline
-# (PATH, HOME, USER, LANG, LC_ALL, TERM, SHELL, TMPDIR, XDG_*) plus
-# whatever is in the entry's `env:` map, and it does NOT interpolate
-# ${VAR} inside that map. So `FOUNDRY_API_KEY=... hermes` never reaches the
-# server: the key must be written literally into `env:` below. We read it
-# from your shell at install time; if it isn't exported yet, we write a
-# clear placeholder for you to fill in.
-# Read either name from your shell; write the current one into the config.
-# Configs already carrying DRAFT_* keep working — the server falls back to
-# them (#456) — so an existing install needs no edit.
+# Credentials. No key is needed any more: /foundry-start signs the session
+# in as an agent through the foundry CLI (#701). A key still works as an
+# override, for CI and headless use. Hermes does NOT hand a stdio MCP
+# subprocess your shell environment — only a safe baseline (PATH, HOME, USER,
+# LANG, LC_ALL, TERM, SHELL, TMPDIR, XDG_*) plus the entry's literal `env:`
+# map, with no ${VAR} interpolation — so a key has to be written into `env:`.
+# We do that only if you exported one when running this script; otherwise the
+# entries carry no key at all. (Before #701 this wrote a placeholder,
+# fdrk_REPLACE_WITH_YOUR_KEY; the server now ignores that value.)
+# Configs already carrying DRAFT_* keep working (#456).
 KEY="${FOUNDRY_API_KEY:-${DRAFT_API_KEY:-}}"
 URL="${FOUNDRY_API_URL:-${DRAFT_API_URL:-}}"
-KEY_IS_PLACEHOLDER=0
-if [ -z "$KEY" ]; then
-  KEY="fdrk_REPLACE_WITH_YOUR_KEY"
-  KEY_IS_PLACEHOLDER=1
-fi
 
 # The draft entry, indented two spaces as a child of `mcp_servers:`.
 # Emitted via a literal heredoc (not `read`, which would strip the
@@ -90,9 +86,13 @@ print_entry() {
   $1:
     command: "node"
     args: ["$MCP_PATH", "--server-key=$1"]
-    env:
-      FOUNDRY_API_KEY: "$KEY"
 EOF
+  if [ -n "$KEY" ] || [ -n "$URL" ]; then
+    echo "    env:"
+  fi
+  if [ -n "$KEY" ]; then
+    echo "      FOUNDRY_API_KEY: \"$KEY\""
+  fi
   if [ -n "$URL" ]; then
     echo "      FOUNDRY_API_URL: \"$URL\""
   fi
@@ -173,28 +173,20 @@ else
   report_added
 fi
 
-if [ "$KEY_IS_PLACEHOLDER" -eq 1 ]; then
+if [ -n "$KEY" ]; then
   cat <<EOF
 
-  ! FOUNDRY_API_KEY was not set in your shell, so the config now has a
-    placeholder. Edit $CONFIG and replace
-    fdrk_REPLACE_WITH_YOUR_KEY under mcp_servers.foundry.env with your
-    real key. (Re-running this script with FOUNDRY_API_KEY exported will
-    NOT overwrite an existing draft entry — edit the file directly.)
+  ✓ wrote the FOUNDRY_API_KEY you exported into the MCP server env block(s).
+    It wins over /foundry-start. Keep $CONFIG out of version control.
 EOF
-else
-  echo
-  echo "  ✓ wrote your workspace API key into the MCP server env block(s)"
 fi
 
 cat <<EOF
 
-Note: Hermes only forwards a safe baseline of env vars to stdio MCP
-servers, so the key must live in the config's env: block (above) — an
-exported FOUNDRY_API_KEY in your shell is NOT enough on its own. Keep
-$CONFIG out of version control since it now holds the key.
-
-Restart Hermes, then try:  /foundry-queue
+Next:
+  • Install the foundry CLI and sign in once (no API key needed):
+      curl -fsSL https://dl.foundryworks.dev/install.sh | sh && foundry login
+  • Restart Hermes, then run  /foundry-start  to pick a project and an agent.
 
 For unattended watching, schedule the work loop with Hermes cron:
       hermes cron create "every 5m" "Drain the Foundry/Draft agent queue." --skill foundry-work

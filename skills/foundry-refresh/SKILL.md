@@ -21,9 +21,10 @@ registered server's tools as `mcp_<server>_<tool>`.
 
 ## Steps
 
-1. Call `mcp_foundry_context`. It reads `FOUNDRY_API_KEY` / `FOUNDRY_API_URL`
-   from the environment; if the call reports the key is unset, tell the
-   user to export it and stop. The tool re-fetches the board model, the
+1. Call `mcp_foundry_context`. It uses a configured
+   `FOUNDRY_API_KEY` if there is one, otherwise the agent picked with
+   `/foundry-start`; if it reports "No Foundry agent selected", tell the
+   user to run `/foundry-start` and stop. The tool re-fetches the board model, the
    story state machine, the claim/start/comment/transition/finish
    mechanics, the @-mention format, the hand-off protocol, and any
    workspace- or project-specific notes straight from the API.

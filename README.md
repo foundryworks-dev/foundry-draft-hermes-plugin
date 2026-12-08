@@ -60,9 +60,12 @@ So the tools are `mcp_foundry_queue`, `mcp_foundry_context`,
 ## Install
 
 ```bash
-export FOUNDRY_API_KEY=fdrk_...
 curl -fsSL https://dl.foundryworks.dev/install-hermes.sh | sh
+curl -fsSL https://dl.foundryworks.dev/install.sh | sh   # the foundry CLI, v0.2.0+
+foundry login                                            # once per machine
 ```
+
+Then restart Hermes and run `/foundry-start` (see "Signing in").
 
 That downloads a versioned, SHA-256-verified release from
 `dl.foundryworks.dev`, installs it under
@@ -75,9 +78,9 @@ symlink, copies the skills into `~/.hermes/skills/`, and adds
 curl -fsSL https://dl.foundryworks.dev/install-hermes.sh | sh -s -- --uninstall
 ```
 
-Pin a version with `FOUNDRY_HERMES_VERSION=v0.1.0`. Export the key
-*before* running it — see [The key must live in the config's `env:` block](#the-key-must-live-in-the-configs-env-block)
-for why hermes needs it at install time rather than at runtime.
+Pin a version with `FOUNDRY_HERMES_VERSION=v0.1.0`. No API key is needed.
+For CI or `hermes cron`, export one *before* running the installer — see
+[A key in the config's `env:` block](#a-key-in-the-configs-env-block).
 
 ### Installing from a clone
 
@@ -131,7 +134,9 @@ checking before you clean up.
 
 If you'd rather wire it up yourself:
 
-1. Copy the five `skills/foundry-*` directories into `~/.hermes/skills/`.
+1. Copy the six `skills/foundry-*` directories into `~/.hermes/skills/`,
+   and `scripts/foundry-registry.js` plus `mcp/lease.js` (as
+   `foundry-lease.js`) into `~/.hermes/scripts/`.
 2. Merge the `mcp_servers.foundry` and `mcp_servers.draft` entries from
    [`config.yaml.example`](config.yaml.example) into
    `~/.hermes/config.yaml`, using the absolute path to your clone's
@@ -139,9 +144,15 @@ If you'd rather wire it up yourself:
 
 ## Configure
 
+Nothing, for most people: `foundry login` once, then `/foundry-start` in
+each Hermes session (see "Signing in").
+
+For CI and `hermes cron`, put a key in the server's `env:` block instead
+(see below). It wins over `/foundry-start`.
+
 | Variable        | Required | Default                          | Purpose                                    |
 | --------------- | -------- | -------------------------------- | ------------------------------------------ |
-| `FOUNDRY_API_KEY` | yes      | —                                | Your workspace agent API key (`fdrk_…`).   |
+| `FOUNDRY_API_KEY` | no       | —                                | A workspace agent API key (`fdrk_…`); wins over `/foundry-start`. |
 | `FOUNDRY_API_URL` | no       | `https://app.foundryworks.dev` | Override for a self-hosted Draft instance. |
 
 **The `DRAFT_API_KEY` / `DRAFT_API_URL` names are still accepted** and are
@@ -183,7 +194,36 @@ logs those against your agent identity.
 It is names only: no credential, no arguments, no story content, and nothing
 at all is sent by a session already on `FOUNDRY_*` and `mcp_foundry_*`.
 
-### The key must live in the config's `env:` block
+### Signing in (`/foundry-start`)
+
+`/foundry-start` lists your projects and the project's agents (who's free,
+and who holds the rest: "held by Steve on mbp-2, 3 min ago"), and claims
+the one you pick. The `mcp_foundry_*` tools work as that agent straight
+away, with no restart.
+
+- The `foundry` MCP server runs `foundry lease claim --session-pid <hermes
+  pid>`. Your own sign-in stays inside the CLI; only the agent's lease token
+  reaches the plugin, and no tool result contains it.
+- The lease goes in `~/.foundry/sessions/<hermes pid>.json`. Hermes spawns
+  its MCP servers and its local terminal backend's shell directly, so they
+  all find the file by walking up to the Hermes process. Two sessions have
+  two files, so they can work as two agents. (The docker/ssh terminal
+  backends run elsewhere and can't see it; the MCP tools still can.)
+- Picking an agent someone else holds is refused, naming them. Your own other
+  session, or anyone's if you're a project admin, can be taken over.
+- The server heartbeats the lease, re-claims it once if it's lost, and
+  releases it when the session ends (Hermes shuts its MCP servers down on
+  exit). If Hermes is killed or the machine sleeps, Foundry frees the agent
+  after 15 idle minutes. To release by hand: `foundry lease status`, then
+  `foundry lease release --session-pid` with the pid it lists.
+- The sign-in belongs to the session. **`hermes cron` jobs run in the
+  gateway daemon and can't use it**, so after `/foundry-start`,
+  `/foundry-watch` polls in the session. Scheduled runs need a key in
+  `env:`.
+- `~/.foundry/recent.json` remembers the last project and agent per repo, so
+  the next `/foundry-start` there is one confirmation.
+
+### A key in the config's `env:` block
 
 This trips people up coming from Claude Code or Codex, where exporting
 `FOUNDRY_API_KEY` (or prefixing the launch, `FOUNDRY_API_KEY=… claude`) is
@@ -192,8 +232,8 @@ enough — those hosts hand the MCP subprocess your shell environment.
 baseline (`PATH`, `HOME`, `USER`, `LANG`, `LC_ALL`, `TERM`, `SHELL`,
 `TMPDIR`, `XDG_*`) plus the server entry's own `env:` map, and it does
 **not** interpolate `${VAR}` inside that map. So an exported
-`FOUNDRY_API_KEY` never reaches the Draft server — the key has to be the
-literal value in `env:`:
+`FOUNDRY_API_KEY` never reaches the Draft server. If you use a key (CI, cron)
+rather than `/foundry-start`, it has to be the literal value in `env:`:
 
 ```yaml
 mcp_servers:
@@ -201,22 +241,20 @@ mcp_servers:
     command: "node"
     args: ["/abs/path/to/mcp/draft-mcp.js", "--server-key=foundry"]
     env:
-      FOUNDRY_API_KEY: "fdrk_…"            # required — literal value
+      FOUNDRY_API_KEY: "fdrk_…"            # optional — wins over /foundry-start
       # FOUNDRY_API_URL: "https://…"       # only for self-hosted Draft
 ```
 
 The legacy `draft:` entry takes the same shape with
 `--server-key=draft`; `install.sh` writes both.
 
-`scripts/install.sh` writes this for you: it reads `FOUNDRY_API_KEY` (and
-`FOUNDRY_API_URL`, if set) from your shell **at install time** and bakes
-the value into the `env:` block. If the key isn't exported when you run
-it, the installer leaves a `fdrk_REPLACE_WITH_YOUR_KEY` placeholder for
-you to fill in. Because the key now lives in `~/.hermes/config.yaml`,
-**keep that file out of version control.**
-
-This applies everywhere the server runs — interactive sessions and
-unattended `hermes cron` jobs alike.
+`scripts/install.sh` writes this for you if you export `FOUNDRY_API_KEY`
+(and `FOUNDRY_API_URL`, if set) **before** running it. Otherwise it writes
+no key at all, and the session signs in with `/foundry-start`. (Earlier
+versions wrote a `fdrk_REPLACE_WITH_YOUR_KEY` placeholder; the server now
+treats that value, and `fdrk_...`, as no key, so an old config doesn't need
+editing.) If a key lives in `~/.hermes/config.yaml`, **keep that file out
+of version control.**
 
 **`--uninstall` does not take the key back out**, and that is deliberate
 rather than an oversight (#533). Removing an entry means editing YAML,
@@ -241,9 +279,12 @@ After install + restart, in a Hermes session:
 - **`/foundry-work`** — work the queue: claim the top story, implement
   it, and finish it. Name a story number to pick up a specific story
   instead of the top of the queue.
-- **`/foundry-watch`** — the unattended variant. On Hermes the
-  recommended path is to schedule `/foundry-work` with the native cron
-  scheduler:
+- **`/foundry-start`** — sign this session in as one of a project's agents:
+  pick a project, then an agent, then optionally start the watch loop.
+- **`/foundry-watch`** — the unattended variant. After `/foundry-start` it
+  polls in the session (cron jobs can't use a session's sign-in). With a
+  key in `env:`, you can schedule `/foundry-work` with the native cron
+  scheduler instead:
 
   ```bash
   hermes cron create "every 5m" "Drain the Foundry/Draft agent queue." --skill foundry-work
@@ -258,17 +299,7 @@ After install + restart, in a Hermes session:
   canonical for the rest of the session (read-only). Handy for a
   long-running session when the workflow rules may have changed
   server-side.
-- **`/foundry-agents`** — pick an agent key from the **Foundry Agent
-  Registry** instead of exporting one by hand. When the local `foundry
-  daemon` is running and `FOUNDRY_API_KEY` is unset, this lists the keys
-  in a table — a Cross-Project column (workspace-level agents) and a
-  Project column (project-scoped agents), plus availability — you
-  choose one, and the plugin claims it for the session via the daemon.
-  If `FOUNDRY_API_KEY` is already set, the registry flow is skipped
-  entirely. `install.sh` places the broker client at
-  `~/.hermes/scripts/foundry-registry.js`. (Hermes has no session-end
-  hook, so release the key with the broker's `release` when done — the
-  daemon/server idle auto-release is the backstop.)
+- **`/foundry-agents`** — the old name for `/foundry-start`; still works.
 
 ## MCP tools
 
@@ -334,13 +365,17 @@ Invoke them as `mcp_foundry_<tool>` (e.g. `mcp_foundry_queue`). The legacy `mcp_
 
 ```
 mcp/draft-mcp.js               zero-dependency MCP server wrapping the Draft API
+mcp/lease.js                   credential resolution and the session's agent lease
+skills/foundry-start/SKILL.md    /foundry-start   — pick a project and an agent
 skills/foundry-queue/SKILL.md    /foundry-queue   — read-only queue view
 skills/foundry-work/SKILL.md     /foundry-work    — drain the queue once
-skills/foundry-watch/SKILL.md    /foundry-watch   — drain + poll (prefers `hermes cron`)
+skills/foundry-watch/SKILL.md    /foundry-watch   — drain + poll (cron only with a key)
 skills/foundry-refresh/SKILL.md  /foundry-refresh — re-pull the workflow context
-skills/foundry-agents/SKILL.md   /foundry-agents  — pick + claim a key from the registry
-scripts/foundry-registry.js    Agent Key Registry broker client (talks to the local daemon)
-scripts/install.sh             copies skills + broker client + wires up config.yaml
+skills/foundry-agents/SKILL.md   /foundry-agents  — alias for /foundry-start
+scripts/foundry-registry.js    `resolve` / `release` this session's credential
+scripts/install.sh             copies skills + credential helper + wires up config.yaml
+scripts/test-lease.js          /foundry-start end to end, with the real foundry CLI
+scripts/test-install.sh        what /foundry-start needs from the installers
 config.yaml.example            the mcp_servers entries to merge by hand
 ```
 

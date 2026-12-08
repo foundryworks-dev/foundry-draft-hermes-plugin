@@ -29,25 +29,30 @@ mcp_servers:
         "--server-key=foundry",
       ]
 
-    # The env: block is REQUIRED. Unlike Claude Code / Codex, Hermes does
-    # not hand a stdio MCP subprocess your shell environment — it forwards
-    # only a safe baseline (PATH, HOME, USER, LANG, LC_ALL, TERM, SHELL,
-    # TMPDIR, XDG_*) plus this map, and it does NOT interpolate ${VAR}
-    # here. So `FOUNDRY_API_KEY=... hermes` never reaches the server; the
-    # key has to be the literal value below. Keep this file out of version
-    # control since it holds the secret.
-    env:
-      FOUNDRY_API_KEY: "fdrk_..."
-      # FOUNDRY_API_URL is optional — only set it for a self-hosted Foundry.
-      # Defaults to https://app.foundryworks.dev when omitted.
-      # FOUNDRY_API_URL: "https://app.foundryworks.dev"
-      #
-      # An existing config using DRAFT_API_KEY / DRAFT_API_URL keeps working
-      # and needs no edit — the server prefers FOUNDRY_* and falls back to
-      # the DRAFT_* names, which are not going away (#456).
+    # No key needed: run /foundry-start in a Hermes session to sign it in as
+    # one of your project's agents (#701). The env: block below is only for
+    # CI or `hermes cron` (cron runs in the gateway, which can't use a
+    # session's sign-in). Hermes does not hand a stdio MCP subprocess your
+    # shell environment — only a safe baseline (PATH, HOME, USER, LANG,
+    # LC_ALL, TERM, SHELL, TMPDIR, XDG_*) plus this map, with no ${VAR}
+    # interpolation — so a key has to be the literal value. A key here wins
+    # over /foundry-start. Keep this file out of version control if it holds
+    # one.
+    #
+    # env:
+    #   FOUNDRY_API_KEY: "fdrk_..."
+    #   # FOUNDRY_API_URL is optional — only set it for a self-hosted Foundry.
+    #   # Defaults to https://app.foundryworks.dev when omitted.
+    #   FOUNDRY_API_URL: "https://app.foundryworks.dev"
+    #
+    # An existing config using DRAFT_API_KEY / DRAFT_API_URL keeps working
+    # and needs no edit — the server prefers FOUNDRY_* and falls back to
+    # the DRAFT_* names, which are not going away (#456). The "fdrk_..." and
+    # "fdrk_REPLACE_WITH_YOUR_KEY" placeholders count as no key.
 
-  # Legacy namespace. Same script, same key, second mount — this is what
-  # keeps mcp_draft_* resolving for anything written before the rename.
+  # Legacy namespace. Same script, second mount (give it the same env: block
+  # if you use a key) — this is what keeps mcp_draft_* resolving for
+  # anything written before the rename.
   draft:
     command: "node"
     args:
@@ -55,5 +60,3 @@ mcp_servers:
         "/absolute/path/to/foundry-draft-hermes-plugin/mcp/draft-mcp.js",
         "--server-key=draft",
       ]
-    env:
-      FOUNDRY_API_KEY: "fdrk_..."
