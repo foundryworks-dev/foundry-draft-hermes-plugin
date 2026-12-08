@@ -18,17 +18,15 @@ prefix — Hermes namespaces a registered server's tools as
 
 ## Configuration
 
-The MCP server reads its config from the environment:
-
-- `FOUNDRY_API_KEY` — the workspace agent API key. If it's not set in the
-  environment, resolve it from the registry:
-  `node "${HERMES_HOME:-$HOME/.hermes}/scripts/foundry-registry.js" resolve`
-  prints `FOUNDRY_API_KEY<TAB>FOUNDRY_API_URL` (env if set, else a lease
-  claimed via `/foundry-agents`) — use it over REST. If that exits
-  non-zero, tell the user to run `/foundry-agents` or export
-  `FOUNDRY_API_KEY`, and stop.
-- `FOUNDRY_API_URL` (optional) — defaults to
-  `https://app.foundryworks.dev`.
+- **Credential.** The MCP tools use this session's credential: a
+  `FOUNDRY_API_KEY` in the server's `env:` block if there is one (CI,
+  cron), otherwise the agent picked with `/foundry-start`. If a tool says
+  "No Foundry agent selected", tell the user to run `/foundry-start`, and
+  stop.
+- For REST calls, get the same credential with
+  `node "${HERMES_HOME:-$HOME/.hermes}/scripts/foundry-registry.js" resolve`,
+  which prints `KEY<TAB>URL`. Exit 4 means no credential: tell the user to
+  run `/foundry-start`, and stop.
 
 ## 1. Load the workflow instructions — first, every time
 

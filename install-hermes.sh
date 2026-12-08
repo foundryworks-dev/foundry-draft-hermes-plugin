@@ -1,8 +1,9 @@
 #!/bin/sh
 # Foundry/Draft Hermes plugin installer (#524).
 #
-#   export FOUNDRY_API_KEY=fdrk_...
 #   curl -fsSL https://dl.foundryworks.dev/install-hermes.sh | sh
+#
+# then `foundry login` once and /foundry-start in Hermes (#701).
 #
 # Hermes has no plugin marketplace, so this is the Hermes equivalent of
 # "/plugin install": it fetches a versioned, SHA-256-verified tarball from
@@ -38,10 +39,10 @@
 #   FOUNDRY_DOWNLOAD_BASE        base URL for downloads (default: https://dl.foundryworks.dev).
 #   HERMES_HOME                  Hermes config dir (default: $HOME/.hermes).
 #
-# Export FOUNDRY_API_KEY *before* running: Hermes does not forward your shell
-# environment to stdio MCP servers, so the key has to be written into the
-# config's env: block at install time. Without it you get a placeholder to
-# fill in by hand.
+# No API key is needed: /foundry-start signs a session in as an agent through
+# the foundry CLI (#701). For CI / cron, export FOUNDRY_API_KEY before running
+# and it is written into the config's env: block (Hermes does not forward your
+# shell environment to stdio MCP servers); it then wins over /foundry-start.
 
 set -eu
 
@@ -54,7 +55,7 @@ HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
 # The skills the plugin ships. Named explicitly rather than globbed because
 # uninstall must remove exactly what was installed and nothing a user added
 # themselves — ~/.hermes/skills is a shared directory.
-SKILLS="foundry-agents foundry-queue foundry-refresh foundry-watch foundry-work"
+SKILLS="foundry-agents foundry-queue foundry-refresh foundry-start foundry-watch foundry-work"
 # Pre-#476 names. Installs only ever copied, so nothing has removed these for
 # anyone who installed before the rename — uninstall clears both generations
 # for the same reason install-codex.sh now does (#523).
@@ -117,7 +118,7 @@ uninstall() {
     for s in $SKILLS $LEGACY_SKILLS; do
         rm -rf "$HERMES_HOME/skills/$s"
     done
-    rm -f "$HERMES_HOME/scripts/foundry-registry.js"
+    rm -f "$HERMES_HOME/scripts/foundry-registry.js" "$HERMES_HOME/scripts/foundry-lease.js"
     rm -rf "$INSTALL_ROOT"
     info "removed skills, broker client, and $INSTALL_ROOT"
 

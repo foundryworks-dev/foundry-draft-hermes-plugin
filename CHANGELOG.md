@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.4.0 (unreleased; ships with #701)
+
+- **`/foundry-start` (Agent sign-in v2, #701).** Pick a project, then an
+  agent, then optionally the watch loop. No API key and nothing secret in
+  `config.yaml`: the MCP server signs the session in through the `foundry`
+  CLI (v0.2.0+) and your `foundry login`. Five new tools drive it:
+  `foundry_status`, `foundry_projects`, `foundry_agents`, `foundry_claim` and
+  `foundry_release`. Ported from the Claude Code (#699) and Codex (#700)
+  plugins; `mcp/lease.js` is the same code.
+- The MCP tools use the session's agent right after the claim, with no
+  restart. Credential order: a `FOUNDRY_API_KEY` in the server's `env:`
+  block, then this session's agent, then the legacy `active-lease.json`.
+- One lease per Hermes session, in `~/.foundry/sessions/<hermes pid>.json`,
+  so two sessions can work as two agents. The claiming server heartbeats
+  it, re-claims it once after a 401, and releases it when Hermes shuts its
+  MCP servers down on exit.
+- `/foundry-watch` polls in the session after `/foundry-start`: `hermes
+  cron` jobs run in the gateway daemon and can't use a session's sign-in.
+  Cron stays the path with a key in `env:`.
+- `/foundry-agents` is now an alias for `/foundry-start`.
+- The installers no longer write a placeholder key. Before, an install
+  without an exported key wrote `FOUNDRY_API_KEY: "fdrk_REPLACE_WITH_YOUR_KEY"`;
+  that value (and the example's `fdrk_...`) now counts as no key, so old
+  configs fall through to `/foundry-start` without editing. An exported key
+  is still written, as the override.
+- Fixed: both installers named the skills one by one; `foundry-start` is
+  added, and `mcp/lease.js` is installed beside the credential helper as
+  `~/.hermes/scripts/foundry-lease.js`. Uninstall removes both.
+- New `scripts/test-install.sh`, run in CI.
+
 ## 1.3.0 (unreleased; ships with #688)
 
 - **Acceptance criteria (#688).** `create_story` takes an optional

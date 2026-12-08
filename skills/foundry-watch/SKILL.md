@@ -1,6 +1,6 @@
 ---
 name: foundry-watch
-description: Work the Foundry/Draft agent queue and keep polling for new work when the queue empties. The "set it and forget it" variant of /foundry-work — for an unattended stretch, prefer scheduling it with `hermes cron`.
+description: Work the Foundry/Draft agent queue and keep polling for new work when the queue empties. The "set it and forget it" variant of /foundry-work. After /foundry-start it polls in this session; with a key in config.yaml it can be scheduled with `hermes cron` instead.
 version: 0.1.0
 metadata:
   hermes:
@@ -19,12 +19,26 @@ delivered stories.
 The `foundry` MCP server (registered in `~/.hermes/config.yaml`) exposes
 its tools under the `mcp_foundry_*` prefix.
 
-## Preferred on Hermes: schedule it with `hermes cron`
+## First: which loop?
 
-Hermes has a first-class cron scheduler, and it's a better fit for
-unattended polling than an in-session sleep loop: each run is a fresh
-agent session with an isolated context, and the gateway daemon keeps
-firing it even after you close your terminal.
+Call `mcp_foundry_foundry_status` and decide from it:
+
+- **`lease` is set (this session signed in with `/foundry-start`)** → run
+  the **in-session loop** below. Don't schedule `hermes cron`: cron jobs
+  run inside the gateway daemon, a different process from this session,
+  so they can't see this session's sign-in and every scheduled run would
+  fail with "No Foundry agent selected" (#701).
+- **`env_key.set` is true (a `FOUNDRY_API_KEY` in the server's `env:`
+  block)** → either loop works; `hermes cron` is the better fit for a
+  long unattended stretch (below).
+- **Neither** → tell the user to run `/foundry-start` first, and stop.
+
+## With a key in config.yaml: schedule it with `hermes cron`
+
+Hermes has a first-class cron scheduler, and with a configured key it's a
+better fit for unattended polling than an in-session sleep loop: each run
+is a fresh agent session with an isolated context, and the gateway daemon
+keeps firing it even after you close your terminal.
 
 Register `/foundry-work` to run on an interval:
 
@@ -42,18 +56,18 @@ Notes:
 - Each scheduled run is a **fresh session**, so it naturally re-fetches
   `mcp_foundry_context` and re-reads the queue every time — exactly what
   the poll loop below does by hand.
-- `FOUNDRY_API_KEY` must be set in the server's `env:` block in
-  `~/.hermes/config.yaml` (the installer does this) — Hermes doesn't
-  forward your shell env to a stdio MCP server, so an exported key
-  alone won't reach the Draft tools. This is the same requirement as
-  interactive use; cron doesn't add anything special here.
+- This needs `FOUNDRY_API_KEY` in the server's `env:` block in
+  `~/.hermes/config.yaml`: Hermes doesn't forward your shell env to a
+  stdio MCP server, and a `/foundry-start` sign-in belongs to the session
+  that made it, not to the gateway.
 - Manage the job with `hermes cron list` / `pause` / `resume` /
   `remove`.
 
-## In-session fallback: poll, don't stop
+## In-session loop: poll, don't stop
 
-If you'd rather watch within a single live session instead of using
-cron, run the per-story flow and, when the queue empties, poll:
+The loop for a session signed in with `/foundry-start` (and an option
+with a key too). Run the per-story flow and, when the queue empties,
+poll. Keep the session open: the agent is released when it ends.
 
 ### 1. Load the workflow instructions — first, every time
 
@@ -101,5 +115,6 @@ to [60, 3600]).
   *blocking* (`transition_story` with `action: "block"`, plus a
   comment). Don't silently skip it — block it so a human sees it.
 - The MCP tools are the intended interface. The same operations are
-  reachable as plain REST calls against `FOUNDRY_API_URL` with an
-  `Authorization: Bearer $FOUNDRY_API_KEY` header, but prefer the tools.
+  reachable as plain REST calls (get the credential with
+  `node "${HERMES_HOME:-$HOME/.hermes}/scripts/foundry-registry.js" resolve`,
+  which prints `KEY<TAB>URL`), but prefer the tools.
